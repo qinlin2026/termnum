@@ -36,6 +36,9 @@ if has_rs:
     librs.free_str.argtypes = [ctypes.c_void_p]
     librs.free_str.restype = None
 
+
+VARS = {"ans": 0}
+
 LL_MIN = -(1 << 63)
 LL_MAX = (1 << 63) - 1
 
@@ -82,6 +85,11 @@ class Lexer:
         if c in "+-*/&|^()":
             self.i += 1
             return ("OP", c)
+        if c.isalpha() or c == '_':
+            start = self.i
+            while self.i < self.n and (self.s[self.i].isalnum() or self.s[self.i] == '_'):
+                self.i += 1
+            return ("VAR", self.s[start:self.i])
         raise ValueError("bad char: " + c)
 
 class Parser:
@@ -129,6 +137,11 @@ class Parser:
         if self.cur[0] == "OP" and self.cur[1] == "-":
             self.eat("OP", "-")
             return -self.factor()
+        if self.cur[0] == "VAR":
+            name = self.eat("VAR")
+            if name not in VARS:
+                raise ValueError("unknown var: " + name)
+            return VARS[name]
         if self.cur[0] == "NUM":
             tok = self.eat("NUM")
             if tok.lower().startswith("0x"):
@@ -219,6 +232,20 @@ def cmd_help():
   bench                测速
   ;                    分号分隔批量任务
   help                 帮助
+  char <v>             字符/十进制/hex/bin/octal 互转
+  unit <v> <from> <to> 长度/重量/存储单位换算
+  变量: x = 10 然后 x*2，ans 是上次结果
+  time now | diff | add    日期/时间
+  pct <a> <b> | of | change 百分比
+  fin interest|loan        利率/贷款
+  stat 1,2,3               统计
+  base <v> <2|8|10|16|36>  进制转换
+  factor <n>               质因数分解
+  rand <min> <max>         随机数
+  history                  最近历史
+  file <path>              从文件读命令/表达式并批量执行
+  csv <path> [col]         分析 CSV 某列数字和趋势
+  img <path>               识别 PNG/JPEG/BMP/GIF 尺寸和大小
   about                版本与说明
   q                    退出""")
 
@@ -550,6 +577,7 @@ def run_one(line):
     if not parts:
         return
     cmd = parts[0].lower()
+    # 历史在真正计算/赋值时记录，避免重复
     if cmd in ("q", "quit", "exit"):
         return
     if cmd == "bench":
@@ -578,11 +606,50 @@ def run_one(line):
         cmd_mem(parts[1:]); return
     if cmd == "about":
         cmd_about(parts[1:]); return
+    if cmd == "char":
+        cmd_char(parts[1:]); return
+    if cmd == "unit":
+        cmd_unit(parts[1:]); return
+    if cmd == "time":
+        cmd_time(parts[1:]); return
+    if cmd == "pct":
+        cmd_pct(parts[1:]); return
+    if cmd == "fin":
+        cmd_fin(parts[1:]); return
+    if cmd == "stat":
+        cmd_stat(parts[1:]); return
+    if cmd == "base":
+        cmd_base(parts[1:]); return
+    if cmd == "factor":
+        cmd_factor(parts[1:]); return
+    if cmd == "rand":
+        cmd_rand(parts[1:]); return
+    if cmd == "history":
+        cmd_history(parts[1:]); return
+    if cmd == "file":
+        cmd_file(parts[1:]); return
+    if cmd == "csv":
+        cmd_csv(parts[1:]); return
+    if cmd == "img":
+        cmd_img(parts[1:]); return
     try:
+        if "=" in line and not any(op in line for op in ("==", "!=", "<=", ">=")):
+            left, right = line.split("=", 1)
+            name = left.strip()
+            if not name or not (name[0].isalpha() or name[0] == '_'):
+                raise ValueError("bad var name")
+            v = Parser(right.strip()).parse()
+            VARS[name] = v
+            VARS["ans"] = v
+            HISTORY.append(name + " = " + str(v))
+            print(name, "=", format_result(v))
+            return
         v = Parser(line).parse()
+        VARS["ans"] = v
+        HISTORY.append(line + " => " + str(v))
         print(format_result(v))
     except Exception as e:
-        print("err:", e)
+        print("err: 输入有问题 ->", e)
 
 
 
@@ -682,9 +749,355 @@ def cmd_about(args):
     print("说明：教学用原型；probe 会调用本机编译器；终端输出预设，不是完整逆向。")
 
 
+
+
+def cmd_char(args):
+    if not args:
+        print("用法: char <字符|十进制|0x..|0b..|八进制>")
+        return
+    t = args[0].strip()
+    if len(t) == 1 and not t.isdigit():
+        v = ord(t)
+        print("字符:", repr(t))
+        print("十进制:", v)
+        print("hex: 0x%X" % v)
+        print("bin:", bin(v)[2:])
+        print("octal: 0o%o" % v)
+        return
+    try:
+        if t.lower().startswith("0x"):
+            v = int(t, 16)
+        elif t.lower().startswith("0b"):
+            v = int(t, 2)
+        elif t.lower().startswith("0o"):
+            v = int(t, 8)
+        else:
+            v = int(t, 10)
+    except ValueError:
+        print("看不懂，比如 char A、char 65、char 0x41")
+        return
+    print("数值:", v)
+    print("hex: 0x%X" % v)
+    print("bin:", bin(v)[2:])
+    print("octal: 0o%o" % v)
+    print("ASCII/Unicode:", chr(v) if 0 <= v <= 0x10FFFF else "(不可打印)")
+
+
+
+
+def cmd_unit(args):
+    if len(args) < 3:
+        print("用法: unit <数值> <from> <to>，如 unit 10 km m / unit 1.5 GB MB / unit 10 jin kg")
+        return
+    try:
+        v = float(args[0])
+    except ValueError:
+        print("数值不对"); return
+    a = args[1].lower(); b = args[2].lower()
+
+    length = {"m":1, "km":1000, "cm":0.01, "mm":0.001, "mi":1609.344, "ft":0.3048, "in":0.0254, "li":500}
+    weight = {"kg":1, "g":0.001, "mg":0.000001, "t":1000, "lb":0.45359237, "oz":0.0283495, "jin":0.5}
+    storage = {"b":1, "kb":1024, "mb":1024**2, "gb":1024**3, "tb":1024**4}
+
+    if a in length and b in length:
+        print("%g %s = %g %s" % (v, a, v * length[a] / length[b], b)); return
+    if a in weight and b in weight:
+        print("%g %s = %g %s" % (v, a, v * weight[a] / weight[b], b)); return
+    if a in storage and b in storage:
+        print("%g %s = %g %s" % (v, a, v * storage[a] / storage[b], b)); return
+    print("不支持的单位组合，或单位不在同一类（长度/重量/存储）")
+
+
+
+
+import datetime
+import random
+
+HISTORY = []
+
+def cmd_time(args):
+    if not args:
+        print("用法: time now | time diff <YYYY-MM-DD> <YYYY-MM-DD> | time add <YYYY-MM-DD> <days>")
+        return
+    sub = args[0].lower()
+    if sub == "now":
+        now = datetime.datetime.now()
+        print("now:", now.strftime("%Y-%m-%d %H:%M:%S"))
+        print("unix:", int(now.timestamp()))
+        return
+    if sub == "diff" and len(args) >= 3:
+        try:
+            d1 = datetime.datetime.strptime(args[1], "%Y-%m-%d")
+            d2 = datetime.datetime.strptime(args[2], "%Y-%m-%d")
+        except ValueError:
+            print("日期格式 YYYY-MM-DD"); return
+        days = (d2 - d1).days
+        print("相差 %d 天 (%.2f 周)" % (days, days/7))
+        return
+    if sub == "add" and len(args) >= 3:
+        try:
+            d1 = datetime.datetime.strptime(args[1], "%Y-%m-%d")
+            n = int(args[2])
+        except ValueError:
+            print("用法: time add YYYY-MM-DD days"); return
+        print((d1 + datetime.timedelta(days=n)).strftime("%Y-%m-%d"))
+        return
+    print("用法: time now | time diff <d1> <d2> | time add <d> <days>")
+
+def cmd_pct(args):
+    if len(args) < 2:
+        print("用法: pct <a> <b>  (a 是 b 的百分之几) | pct of <b> <p> | pct change <old> <new>")
+        return
+    if args[0].lower() == "of":
+        if len(args) < 3:
+            print("用法: pct of <b> <p>"); return
+        b = float(args[1]); p = float(args[2])
+        print("%g 的 %g%% = %g" % (b, p, b * p / 100)); return
+    if args[0].lower() == "change":
+        if len(args) < 3:
+            print("用法: pct change <old> <new>"); return
+        old = float(args[1]); new = float(args[2])
+        if old == 0:
+            print("old 为 0 无法算变化率"); return
+        print("变化: %+.4f%%" % ((new - old) / old * 100)); return
+    a = float(args[0]); b = float(args[1])
+    if b == 0:
+        print("分母不能为 0"); return
+    print("%g 是 %g 的 %.4f%%" % (a, b, a / b * 100))
+
+def cmd_fin(args):
+    if len(args) < 2:
+        print("用法: fin interest <本金> <年利率%> <年数> | fin loan <本金> <年利率%> <年数>")
+        return
+    sub = args[0].lower()
+    if sub == "interest" and len(args) >= 4:
+        p = float(args[1]); r = float(args[2]) / 100; t = float(args[3])
+        simple = p * (1 + r * t)
+        compound = p * ((1 + r) ** t)
+        print("单利总额: %.2f" % simple)
+        print("复利总额: %.2f" % compound)
+        print("复利利息: %.2f" % (compound - p))
+        return
+    if sub == "loan" and len(args) >= 4:
+        p = float(args[1]); r = float(args[2]) / 100 / 12; n = float(args[3]) * 12
+        if r == 0:
+            print("月供: %.2f" % (p / n)); return
+        m = p * r * (1 + r) ** n / ((1 + r) ** n - 1)
+        print("月供: %.2f" % m)
+        print("总还款: %.2f, 总利息: %.2f" % (m * n, m * n - p))
+        return
+    print("用法: fin interest <p> <r%> <years> | fin loan <p> <r%> <years>")
+
+def cmd_stat(args):
+    if not args:
+        print("用法: stat 1,2,3,4")
+        return
+    try:
+        xs = [float(x) for x in args[0].split(',')]
+    except ValueError:
+        print("输入数字用逗号分隔"); return
+    n = len(xs)
+    mean = sum(xs) / n
+    var = sum((x - mean) ** 2 for x in xs) / n
+    xs_sorted = sorted(xs)
+    if n % 2:
+        median = xs_sorted[n // 2]
+    else:
+        median = (xs_sorted[n//2 - 1] + xs_sorted[n//2]) / 2
+    print("n=%d 均值=%.4f 中位数=%.4f 方差=%.4f 标准差=%.4f 最小=%.4f 最大=%.4f" %
+          (n, mean, median, var, var ** 0.5, min(xs), max(xs)))
+
+def cmd_base(args):
+    if len(args) < 2:
+        print("用法: base <val> <to_base>，to_base 为 2/8/10/16/36")
+        return
+    try:
+        v = int(args[0], 0)
+    except ValueError:
+        print("数值不支持"); return
+    b = int(args[1])
+    if b < 2 or b > 36:
+        print("进制范围 2-36"); return
+    digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    if v == 0:
+        print("0"); return
+    neg = v < 0
+    v = abs(v)
+    out = []
+    while v:
+        out.append(digits[v % b])
+        v //= b
+    res = ''.join(reversed(out))
+    if neg: res = '-' + res
+    print("%d 转 %d 进制 = %s" % (int(args[0], 0), b, res))
+
+def cmd_factor(args):
+    if not args:
+        print("用法: factor <正整数>")
+        return
+    try:
+        n = int(args[0])
+    except ValueError:
+        print("要整数"); return
+    if n < 2:
+        print("要 >=2"); return
+    x = n
+    factors = []
+    d = 2
+    while d * d <= x:
+        while x % d == 0:
+            factors.append(d)
+            x //= d
+        d += 1
+    if x > 1:
+        factors.append(x)
+    print("%d = %s" % (n, " * ".join(str(f) for f in factors)))
+
+def cmd_rand(args):
+    if len(args) < 2:
+        print("用法: rand <min> <max>")
+        return
+    a = int(args[0]); b = int(args[1])
+    if a > b:
+        a, b = b, a
+    print("随机: %d" % random.randint(a, b))
+
+def cmd_history(args):
+    if not HISTORY:
+        print("还没有历史记录")
+        return
+    for i, h in enumerate(HISTORY[-20:], 1):
+        print("%d: %s" % (i, h))
+
+
+
+
+import struct
+
+def cmd_file(args):
+    if not args:
+        print("用法: file <路径>，一行一条命令/表达式，# 注释跳过")
+        return
+    path = " ".join(args)
+    if not os.path.exists(path):
+        print("文件不存在:", path); return
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except Exception as e:
+        print("读取失败:", e); return
+    count = 0
+    for line in lines:
+        t = line.strip()
+        if not t or t.startswith("#"):
+            continue
+        print(">>", t)
+        run_one(t)
+        count += 1
+    print("共处理 %d 行" % count)
+
+def _parse_csv_simple(path):
+    lines = open(path, encoding="utf-8").read().splitlines()
+    rows = []
+    for ln in lines:
+        if not ln.strip(): continue
+        rows.append([c.strip() for c in ln.split(",")])
+    return rows
+
+def cmd_csv(args):
+    if not args:
+        print("用法: csv <路径> [列号从0开始]")
+        return
+    path = args[0]
+    if not os.path.exists(path):
+        print("文件不存在:", path); return
+    rows = _parse_csv_simple(path)
+    if not rows:
+        print("空文件"); return
+    col = int(args[1]) if len(args) > 1 else 0
+    vals = []
+    for r in rows:
+        if col < len(r):
+            try:
+                vals.append(float(r[col]))
+            except ValueError:
+                pass
+    if not vals:
+        print("这一列没有可解析的数字"); return
+    n = len(vals)
+    mean = sum(vals)/n
+    var = sum((x-mean)**2 for x in vals)/n
+    sv = sorted(vals)
+    median = sv[n//2] if n % 2 else (sv[n//2-1] + sv[n//2]) / 2
+    print("行数:", len(rows), "列:", col, "有效数字:", n)
+    print("最小=%.4f 最大=%.4f 均值=%.4f 中位=%.4f 标准差=%.4f" %
+          (min(vals), max(vals), mean, median, var ** 0.5))
+    # 简单趋势：前后半段均值对比
+    half = n // 2
+    if half >= 1:
+        a = sum(vals[:half])/half
+        b = sum(vals[half:])/(n-half)
+        trend = "上升" if b > a else ("下降" if b < a else "平稳")
+        print("趋势(前半均值 %.4f -> 后半均值 %.4f): %s" % (a, b, trend))
+
+def cmd_img(args):
+    if not args:
+        print("用法: img <路径>，识别 PNG/JPEG/BMP/GIF 基本信息")
+        return
+    path = " ".join(args)
+    if not os.path.exists(path):
+        print("文件不存在:", path); return
+    data = open(path, "rb").read(1024 * 1024)
+    size = os.path.getsize(path)
+    w = h = None
+    kind = "unknown"
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24:
+        kind = "PNG"
+        w, h = struct.unpack(">II", data[16:24])
+    elif data.startswith(b"GIF87a") or data.startswith(b"GIF89a"):
+        kind = "GIF"
+        w = int.from_bytes(data[6:8], "little")
+        h = int.from_bytes(data[8:10], "little")
+    elif data.startswith(b"BM"):
+        kind = "BMP"
+        w = int.from_bytes(data[18:22], "little")
+        h = int.from_bytes(data[22:26], "little")
+    elif data.startswith(b"\xff\xd8"):
+        kind = "JPEG"
+        # 简单扫 SOF0/SOF2 找宽高
+        i = 2
+        while i + 8 < len(data):
+            if data[i] != 0xFF:
+                i += 1; continue
+            marker = data[i+1]
+            if marker in (0xC0, 0xC2):
+                h = int.from_bytes(data[i+3:i+5], "big")
+                w = int.from_bytes(data[i+5:i+7], "big")
+                break
+            if marker in (0xD8, 0xD9):
+                i += 2; continue
+            if i + 4 >= len(data): break
+            seglen = int.from_bytes(data[i+2:i+4], "big")
+            i += 2 + seglen
+    print("格式:", kind)
+    print("大小: %d 字节 (%.2f KB)" % (size, size / 1024))
+    if w and h:
+        print("尺寸: %dx%d" % (w, h))
+        print("像素数: %d" % (w * h))
+        print("RGBA8888 约占用: %.2f MB" % (w * h * 4 / 1024 / 1024))
+    else:
+        print("没解析出尺寸（可能是 JPEG 复杂头或片段不够）")
+
+
 def main():
     import sys
     if len(sys.argv) > 1:
+        a0 = sys.argv[1]
+        if a0 in ("--version", "-V"):
+            print("TermNum v0.4")
+            return
+        if a0 in ("-h", "--help"):
+            cmd_help()
+            return
         sys.exit(run_script_mode(sys.argv[1:]))
         return
     print("TermNum = C(小整数运算) + Rust(格式化) + Python(解析大数/表达式)")

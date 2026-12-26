@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TermNum Demo</title>
+<style>
+  body {
+    margin: 0;
+    background: #0a0f14;
+    color: #d8ecff;
+    font-family: 'Courier New', monospace;
+    padding: 20px;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  h1 { color: #ffb347; font-size: 1.3rem; }
+  .sub { color: #7fa5c2; font-size: 0.85rem; margin-bottom: 16px; }
+  pre {
+    background: #060a0e;
+    border: 1px solid #1f3b4c;
+    border-radius: 8px;
+    padding: 14px;
+    overflow-x: auto;
+    line-height: 1.45;
+    font-size: 0.82rem;
+  }
+  .cmd { color: #00e676; }
+  .dim { color: #6b8fa6; }
+  button {
+    background: #ffb347;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 16px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    margin: 6px 0 14px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>TermNum · Demo</h1>
+  <div class="sub">C(运算) + Rust(格式化) + Python(解析/工具) · 只读演示，预置输出</div>
+  <p>运行命令：</p>
+  <pre id="cmdLine">./termnum "about; char A; ai 10 16; mem fb 1920 1080; color #FF8800; land 1"</pre>
+  <button onclick="copyCmd()">复制命令</button>
+  <p>预置输出：</p>
+  <pre>
+$ ./termnum "about; char A; ai 10 16; mem fb 1920 1080; color #FF8800; land 1"
+[1] about
+TermNum v0.4
+C (libnumcore.so) + Rust (libtermnum_fmt.so) + Python (termnum.py)
+---
+[2] char A
+字符: 'A'
+十进制: 65
+hex: 0x41
+bin: 1000001
+octal: 0o101
+---
+[3] ai 10 16
+模型大小: 10.00 MB (10485760 字节)
+精度: 16 bit
+估算参数量: 0.052429 亿 (0.0052 B)
+详细: 5242880 个参数
+---
+[4] mem fb 1920 1080
+分辨率: 1920x1080, 每像素 32 bit (4 字节)
+总字节: 8294400
+约 8100.00 KiB / 7.91 MiB / 0.007725 GiB
+4KB 页数: 2025
+---
+[5] color #FF8800
+RGB: 255, 136, 0
+HEX: #FF8800
+浮点: 1.0000, 0.5333, 0.0000
+ARGB8888: 0xFFFF8800
+二进制(ARGB): 11111111111111111000100000000000
+C: 0xFFFF8800 | CSS: #FF8800 | Rust: 0xFFFF8800
+---
+[6] land 1
+半径 1.0 里 ≈ 500.0 米
+圆形面积 ≈ 785398.16 平方米 (0.7854 平方公里)
+草皮重量约 6283.19 吨
+  </pre>
+  <div class="dim">这是 guided interactive simulation 的只读演示，不是实时 shell。</div>
+</div>
+<script>
+function copyCmd() {
+  navigator.clipboard.writeText(document.getElementById('cmdLine').textContent);
+  alert('已复制命令');
+}
+</script>
+</body>
+</html>
