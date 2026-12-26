@@ -1,0 +1,9 @@
+[package]
+name = "termnum_fmt"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "termnum_fmt"
+path = "lib.rs"
+crate-type = ["cdylib"]
