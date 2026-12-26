@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# termnum 统一入口：有参数就直跑，没有就进交互
+set -e
+DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$DIR"
+if [ $# -eq 0 ]; then
+  exec python3 termnum.py
+else
+  exec python3 termnum.py -c "$*"
+fi

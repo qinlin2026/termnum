@@ -263,9 +263,12 @@ def cmd_ai(args):
     if len(args) < 2:
         print("用法: ai <sizeMB> <bits>，bits=32/16/8/4")
         return
-    mb = float(args[0]); bits = float(args[1])
-    if bits <= 0:
-        print("精度必须大于 0"); return
+    try:
+        mb = float(args[0]); bits = float(args[1])
+    except ValueError:
+        print("用法: ai <sizeMB> <bits>，例如 ai 10 16"); return
+    if mb <= 0 or bits <= 0:
+        print("sizeMB 和 bits 必须大于 0"); return
     bytes_total = mb * 1024 * 1024
     params = bytes_total * 8 / bits
     print("模型大小: %.2f MB (%.0f 字节)" % (mb, bytes_total))
@@ -283,7 +286,13 @@ def cmd_land(args):
     if not args:
         print("用法: land <半径里>，1里≈500米")
         return
-    li = float(args[0]); r = li * 500.0
+    try:
+        li = float(args[0])
+    except ValueError:
+        print("用法: land <半径里>，例如 land 10"); return
+    if li <= 0:
+        print("半径必须大于 0"); return
+    r = li * 500.0
     area = math.pi * r * r
     piece_side = 0.6
     piece_area = piece_side * piece_side
@@ -434,8 +443,8 @@ def cmd_color(args):
         h = args[0][1:]
         if len(h) == 3:
             h = "".join(c*2 for c in h)
-        if len(h) != 6:
-            print("hex 颜色需要 3 或 6 位"); return
+        if len(h) not in (3, 6):
+            print("hex 颜色需要 3 或 6 位，如 #F80 或 #FF8800"); return
         try:
             r = int(h[0:2], 16); g = int(h[2:4], 16); b = int(h[4:6], 16)
         except ValueError:
@@ -474,7 +483,7 @@ def cmd_probe(args):
     text = " ".join(rest) if rest else "hello"
     if lang == "c":
         if not _have_cmd("gcc"):
-            print("本机没有 gcc"); return
+            print("本机没有 gcc，试试 probe python 或 probe bin"); return
         code = '#include <stdio.h>\nint main(){ printf("%s\\n"); return 0; }\n' % text.replace('"', '\\"')
         with tempfile.TemporaryDirectory() as td:
             src = os.path.join(td, "t.c"); exe = os.path.join(td, "t.out")
@@ -488,7 +497,7 @@ def cmd_probe(args):
         return
     if lang == "rust":
         if not _have_cmd("rustc"):
-            print("本机没有 rustc"); return
+            print("本机没有 rustc，试试 probe c 或 probe python"); return
         code = 'fn main() { println!("%s"); }\n' % text.replace('"', '\\"')
         with tempfile.TemporaryDirectory() as td:
             src = os.path.join(td, "t.rs"); exe = os.path.join(td, "t.out")
