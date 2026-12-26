@@ -179,7 +179,11 @@ def apply_op(op, a, b):
     if op == ">>": return a >> int(b)
     raise ValueError("unknown op " + op)
 
+JSON_MODE = False
+
 def format_result(v):
+    if JSON_MODE:
+        return "{\"value\": %d, \"hex\": \"%s\"}" % (v, hex(v))
     h = rs_fmt("fmt_hex", v)
     b = rs_fmt("fmt_bin", v)
     if h is None:
@@ -246,6 +250,12 @@ def cmd_help():
   file <path>              从文件读命令/表达式并批量执行
   csv <path> [col]         分析 CSV 某列数字和趋势
   img <path>               识别 PNG/JPEG/BMP/GIF 尺寸和大小
+  macro define/run/list    宏
+  grep <正则> <file>       正则搜索
+  matrix mul/det/T         矩阵
+  bitfield <v> <s> <w>     取位段
+  plot <csv> <col>         终端 ASCII 折线
+  alias <name> <cmd>       别名
   about                版本与说明
   q                    退出""")
 
@@ -576,7 +586,13 @@ def run_one(line):
     parts = line.split()
     if not parts:
         return
+    parts = [x.strip("'\"") if (len(x) >= 2 and x[0] == x[-1] and x[0] in "'\"") else x for x in parts]
     cmd = parts[0].lower()
+    if cmd in ALIASES and cmd not in ("alias", "macro"):
+        for t in split_tasks(ALIASES[cmd]):
+            if t:
+                run_one(t)
+        return
     # 历史在真正计算/赋值时记录，避免重复
     if cmd in ("q", "quit", "exit"):
         return
@@ -632,6 +648,18 @@ def run_one(line):
         cmd_csv(parts[1:]); return
     if cmd == "img":
         cmd_img(parts[1:]); return
+    if cmd == "macro":
+        cmd_macro(parts[1:]); return
+    if cmd == "grep":
+        cmd_grep(parts[1:]); return
+    if cmd == "matrix":
+        cmd_matrix(parts[1:]); return
+    if cmd == "bitfield":
+        cmd_bitfield(parts[1:]); return
+    if cmd == "plot":
+        cmd_plot(parts[1:]); return
+    if cmd == "alias":
+        cmd_alias(parts[1:]); return
     try:
         if "=" in line and not any(op in line for op in ("==", "!=", "<=", ">=")):
             left, right = line.split("=", 1)
@@ -653,9 +681,34 @@ def run_one(line):
 
 
 
+
+
+def split_tasks(line):
+    tasks = []
+    buf = []
+    in_s = False
+    in_d = False
+    for ch in line:
+        if ch == "'" and not in_d:
+            in_s = not in_s
+            buf.append(ch)
+        elif ch == '"' and not in_s:
+            in_d = not in_d
+            buf.append(ch)
+        elif ch == ';' and not in_s and not in_d:
+            t = ''.join(buf).strip()
+            if t: tasks.append(t)
+            buf = []
+        else:
+            buf.append(ch)
+    t = ''.join(buf).strip()
+    if t: tasks.append(t)
+    return tasks
+
+
 def run_tasks_line(line):
     if ";" in line:
-        tasks = [t.strip() for t in line.split(";") if t.strip()]
+        tasks = split_tasks(line)
         for idx, t in enumerate(tasks):
             if t.lower() in ("q", "quit", "exit"):
                 return
@@ -679,6 +732,11 @@ def run_script_mode(args):
                 return 1
             run_tasks_line(args[i + 1])
             i += 2
+            continue
+        if a == "--json":
+            global JSON_MODE
+            JSON_MODE = True
+            i += 1
             continue
         if a == "--pipe":
             stdin_mode = True
@@ -1088,6 +1146,191 @@ def cmd_img(args):
         print("没解析出尺寸（可能是 JPEG 复杂头或片段不够）")
 
 
+
+
+import re
+
+ALIASES = {}
+LAST_JSON = None
+
+def cmd_macro(args):
+    if not args:
+        print("用法: macro define <名字> <命令;命令> | macro run <名字> | macro list")
+        return
+    sub = args[0].lower()
+    if sub == "define":
+        if len(args) < 3:
+            print("用法: macro define <名字> <命令;命令>")
+            return
+        name = args[1]
+        body = " ".join(args[2:]).strip()
+        if len(body) >= 2 and body[0] == body[-1] and body[0] in "'\"":
+            body = body[1:-1]
+        ALIASES[name] = body
+        print("宏已保存:", name, "=", body)
+        return
+    if sub == "run":
+        if len(args) < 2:
+            print("用法: macro run <名字>")
+            return
+        name = args[1]
+        if name not in ALIASES:
+            print("没有这个宏:", name); return
+        for t in split_tasks(ALIASES[name]):
+            t = t.strip()
+            if t:
+                print(">>", t)
+                run_one(t)
+        return
+    if sub == "list":
+        if not ALIASES:
+            print("还没有宏")
+        for k, v in ALIASES.items():
+            print(k, "=", v)
+        return
+    print("用法: macro define <名字> <命令;命令> | macro run <名字> | macro list")
+
+def cmd_grep(args):
+    if len(args) < 2:
+        print("用法: grep <正则> <文件路径>")
+        return
+    pat = args[0]
+    path = " ".join(args[1:])
+    if not os.path.exists(path):
+        print("文件不存在:", path); return
+    try:
+        rx = re.compile(pat)
+    except re.error as e:
+        print("正则不合法:", e); return
+    lines = open(path, encoding="utf-8", errors="ignore").read().splitlines()
+    hits = 0
+    for i, ln in enumerate(lines, 1):
+        if rx.search(ln):
+            print("%d: %s" % (i, ln))
+            hits += 1
+    print("命中 %d 行" % hits)
+
+def cmd_matrix(args):
+    if not args:
+        print("用法: matrix mul '1,2;3,4' '5,6;7,8' | matrix det '1,2;3,4' | matrix T '1,2;3,4'")
+        return
+    sub = args[0].lower()
+    def parse_mat(txt):
+        rows = []
+        for part in txt.split(";"):
+            part = part.strip()
+            if not part: continue
+            rows.append([float(x) for x in part.split(",")])
+        return rows
+    if sub == "mul" and len(args) >= 3:
+        A = parse_mat(args[1]); B = parse_mat(args[2])
+        if len(A[0]) != len(B):
+            print("维度不匹配"); return
+        C = [[sum(A[i][k] * B[k][j] for k in range(len(B))) for j in range(len(B[0]))] for i in range(len(A))]
+        for row in C:
+            print(" ".join("%g" % x for x in row))
+        return
+    if sub == "det" and len(args) >= 2:
+        A = parse_mat(args[1])
+        n = len(A)
+        if any(len(r) != n for r in A):
+            print("需要方阵"); return
+        det = 1.0
+        M = [r[:] for r in A]
+        for i in range(n):
+            piv = max(range(i, n), key=lambda r: abs(M[r][i]))
+            if abs(M[piv][i]) < 1e-12:
+                print("det = 0"); return
+            if piv != i:
+                M[i], M[piv] = M[piv], M[i]
+                det = -det
+            det *= M[i][i]
+            for r in range(i+1, n):
+                f = M[r][i] / M[i][i]
+                for c in range(i, n):
+                    M[r][c] -= f * M[i][c]
+        print("det = %g" % det)
+        return
+    if sub == "t" and len(args) >= 2:
+        A = parse_mat(args[1])
+        T = [[A[r][c] for r in range(len(A))] for c in range(len(A[0]))]
+        for row in T:
+            print(" ".join("%g" % x for x in row))
+        return
+    print("用法: matrix mul/det/T ...")
+
+def cmd_bitfield(args):
+    if len(args) < 3:
+        print("用法: bitfield <value> <start> <width>  (取某段位并显示)")
+        return
+    try:
+        v = int(args[0], 0); start = int(args[1]); width = int(args[2])
+    except ValueError:
+        print("参数要整数"); return
+    if width <= 0 or width > 64:
+        print("width 1-64"); return
+    mask = (1 << width) - 1
+    seg = (v >> start) & mask
+    print("原值: 0x%X (%d)" % (v, v))
+    print("位[%d:%d] = 0x%X (%d)" % (start + width - 1, start, seg, seg))
+    print("二进制段: %s" % format(seg, "0%db" % width))
+
+def cmd_plot(args):
+    if len(args) < 2:
+        print("用法: plot <文件.csv> <列号>")
+        return
+    path = args[0]
+    col = int(args[1]) if len(args) > 1 else 0
+    if not os.path.exists(path):
+        print("文件不存在:", path); return
+    rows = _parse_csv_simple(path)
+    vals = []
+    for r in rows:
+        if col < len(r):
+            try:
+                vals.append(float(r[col]))
+            except ValueError:
+                pass
+    if not vals:
+        print("没有数字"); return
+    mn, mx = min(vals), max(vals)
+    height = 8
+    width = min(len(vals), 60)
+    # 采样到 width
+    step = max(1, len(vals) // width)
+    sampled = vals[::step][:width]
+    for level in range(height, 0, -1):
+        line = ""
+        for v in sampled:
+            if mx == mn:
+                pos = 1
+            else:
+                pos = int((v - mn) / (mx - mn) * (height - 1)) + 1
+            line += "█" if pos >= level else " "
+        print(line)
+    print("最低 %.4f，最高 %.4f，点数 %d" % (mn, mx, len(vals)))
+    print("值: " + " ".join("%.1f" % v for v in sampled[:20]))
+
+def cmd_alias(args):
+    if not args:
+        print("用法: alias <名字> <命令> | alias list")
+        return
+    if args[0].lower() == "list":
+        if not ALIASES:
+            print("还没有别名")
+        for k, v in ALIASES.items():
+            print(k, "=", v)
+        return
+    if len(args) < 2:
+        print("用法: alias <名字> <命令>")
+        return
+    body = " ".join(args[1:]).strip()
+    if len(body) >= 2 and body[0] == body[-1] and body[0] in "'\"":
+        body = body[1:-1]
+    ALIASES[args[0]] = body
+    print("别名已保存:", args[0], "->", ALIASES[args[0]])
+
+
 def main():
     import sys
     if len(sys.argv) > 1:
@@ -1114,7 +1357,7 @@ def main():
         if line in ("q", "quit", "exit"):
             break
         if ";" in line:
-            tasks = [t.strip() for t in line.split(";") if t.strip()]
+            tasks = split_tasks(line)
             for idx, t in enumerate(tasks):
                 if t.lower() in ("q", "quit", "exit"):
                     return
